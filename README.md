@@ -1,5 +1,7 @@
 # chat-recall
 
+[![Tests](https://github.com/topspeed242-del/chat-recall/actions/workflows/tests.yml/badge.svg)](https://github.com/topspeed242-del/chat-recall/actions/workflows/tests.yml)
+
 A memory behind the model's memory for long chats.
 
 A local model has a fixed room (its context). In a long chat the app has to make room. It takes old step

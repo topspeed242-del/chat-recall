@@ -35,3 +35,20 @@ jobs:
       # Standard library only: nothing to install. The tests need no network or Ollama.
       - name: Run the tests
         run: python -m unittest discover -s tests -v
+
+  version:
+    # On a release tag only: the tag must match pyproject.toml and chat_recall.__version__.
+    name: Tag matches the version
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.15"
+      - name: Compare the tag with the package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python .github/scripts/check_version.py
