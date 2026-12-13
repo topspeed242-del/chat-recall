@@ -15,7 +15,7 @@ import offline  # noqa: E402,F401  no test reaches a real Ollama
 
 import chat_recall  # noqa: E402
 from chat_recall import memory as cm  # noqa: E402
-from test_memory import INI, LOG, STORE, Base, bot, long_chat, step  # noqa: E402
+from test_memory import INI, LOG, STORE, Base, bot, chapter_chat, long_chat, step  # noqa: E402
 
 SYSTEM = "You are a helpful assistant."
 
@@ -121,6 +121,23 @@ class LoopTests(Base):
         self.assertEqual(result["role"], "tool")
         self.assertTrue(result["content"].startswith("That file was not found."))
         self.assertIn("recall(step=1) gives it back", result["content"])
+
+    def test_the_model_reads_the_chapter_list_after_the_step_list(self):
+        self.save(chapter_chat(), index=False)
+        code = readme_code()
+        asked = []
+
+        def ollama_chat(model, messages, tools):
+            asked.append(messages)
+            return {"role": "assistant", "content": "The backup check is left."}
+
+        code["ollama_chat"] = ollama_chat
+        with mock.patch.object(cm, "start_index"):
+            code["reply"](STORE, self.id, "Which tasks are left?", "m", SYSTEM, [], lambda call: self.fail("no tools"))
+        system = asked[0][0]["content"]
+        self.assertIn("Steps you took in that earlier part.", system)
+        self.assertIn("Part 1, messages 1–4, step 1: Set up the office printer on the network", system)
+        self.assertLess(system.index("Steps you took"), system.index("Parts of this chat that were summarised before"))
 
 
 if __name__ == "__main__":

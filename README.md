@@ -17,16 +17,21 @@ So the app does the remembering, and the tool is only one part of it.
 
 1. **Passages of what the model no longer sees.** Every message and step result of a saved chat is cut into
    passages of 1,000 characters, with 120 characters shared with the next one. A passage of a step result
-   carries what the step was asked (its purpose and command, path, query or address). So a piece from the
-   middle of a long result still says where it came from. Only the hidden passages get numbers (embeddings)
+   carries what the step was asked (its purpose and command, path, query or address). A later piece of a long
+   result also carries the result's own first lines, and a later piece of a long message its first line (at most
+   150 characters). So a piece from the middle of a settings file is still found by the file's name. This is only
+   for the search: the model is shown the piece as it is. The same text twice (a file read again, a listing run
+   twice) is one passage, the newest copy. Only the hidden passages get numbers (embeddings)
    from the search model, bge-m3 in Ollama. This runs in the background, 8 passages at a time, and waits while
    a model is writing a reply. A chat that fits its model's room costs nothing. The numbers are kept in
    `<data_dir>/memory/<chat id>.vec` and `.json`. The text is never copied: it is read from the saved chat each
    time. The results of `recall`, `keep_notes` and `update_plan` are not made into passages.
 2. **Hybrid search.** A search looks for the meaning (the numbers) and for the question's rare words together.
    A rare word weighs more (a name, a path, a number). Words that say nothing ("what", "with", "at", and their
-   like in Arabic) do not count. If the search model does not answer within 3 seconds, or a passage has no
-   numbers yet, the rare words alone decide.
+   like in Arabic) do not count. How rare a word is, is counted on what each passage says itself, not on the
+   lines in front of it. In a long chat almost every word of a question is somewhere, so only the words that the
+   40 passages closest in meaning hold count against a passage. If the search model does not answer within 3
+   seconds, or a passage has no numbers yet, the rare words alone decide.
 3. **The app recalls by itself.** Before the model is asked, `auto(chat_id, text)` looks in the hidden part for
    what belongs to the user's new message. It returns at most 5 passages and 4,000 characters, and at most two
    pieces of one step's result. The app puts this text in front of the message. A message about something else
@@ -35,13 +40,18 @@ So the app does the remembering, and the tool is only one part of it.
    holds nothing to look for. For such a message, `auto` asks with the chat's open items instead: the step of
    the model's plan that is in hand, the lines under "Still open" in the summary, the plan's steps still to do,
    and the model's newest notes. These are at most 8 questions, sent to the search model in one call. Up to 6
-   passages come back, each question's best one first.
+   passages come back, each question's best one first. The message itself is not looked for: in a long chat it
+   only found the earlier "continue" messages. With nothing open, it brings nothing. A go-on message that asks
+   something more ("go on, and check port 8443 too") is still a question.
 5. **The map.** The model always sees an outline of what it no longer holds. A trimmed result keeps its first
    300 characters and a note that says which step it was: "[Step 14. The app took the rest of this result out
    of your memory to make room. It is saved: recall(step=14) gives it back.]" (`trim_note`). After a summary,
    `step_list` lists the summarised steps, one line each: "14 run_command: Read the end of the server log". It
-   is made from the chat, not written by a model: the newest 120 steps and 4,000 characters at most. Both stay
-   the same from request to request, so the engine does not read the chat again because of them.
+   is made from the chat, not written by a model: the newest 120 steps and 4,000 characters at most. When a
+   chat was summarised more than once, `chapter_list(chat_id)` lists its earlier parts after the step list, one
+   line each: "Part 1, messages 1–4, step 1: Set up the office printer on the network" (the first message of
+   that part). At most 20 lines and 2,400 characters. All three stay the same from request to request, so the
+   engine does not read the chat again because of them.
 6. **Two tools for the model.**
    - `recall(query)`: lines that hold the query as written, then lines that hold every word of it, each with
      the line before and after and its step. One plain word is matched as a whole word: "port" finds
@@ -55,6 +65,11 @@ So the app does the remembering, and the tool is only one part of it.
    `seen_before(chat_id, args)` returns a line to add to such a step's result: "this chat looked at it before, in
    step 1 (Read server.ini) ... recall(step=1) gives it back". It looks at the step's `path`, `folder`, `files`,
    `file` or `name`, and names only steps the model no longer sees. Otherwise it returns "".
+8. **Earlier summaries stay searchable.** A summary is made from the one before, and each one drops details. Keep
+   a summary that a newer one replaces as a chapter (see the chat format). Each chapter is a hidden passage under
+   its own head, "Earlier part 1 (messages 1–4, step 1), as summarised then", so `auto` and `recall` still find
+   a decision that only an earlier summary holds. A line that later summaries repeat comes back once, from the
+   part where it was first written.
 
 ## The chat format
 
@@ -73,7 +88,8 @@ A saved chat is a dict:
     {"role": "tool", "tool_name": "read_file", "label": "Read server.ini", "content": "[server]\nhost = ...", "trimmed": true},
     {"role": "tool", "tool_name": "run_command", "label": "Read the server log", "content": "Exit code: 0\n..."}
   ],
-  "summary": {"text": "## Goal\n...\n## Still open\n- ...", "upto": 2}
+  "summary": {"text": "## Goal\n...\n## Still open\n- ...", "upto": 2},
+  "chapters": [{"text": "## Goal\n... (the summary before this one)", "from": 0, "upto": 1}]
 }
 ```
 
@@ -89,6 +105,11 @@ The messages are Ollama-style:
 - `summary: {"text", "upto"}` on the chat: the messages before index `upto` are summarised; the model no longer
   sees them. Write the summary with headings ("Goal", "Done so far", "Still open", ...) so that `auto` can read
   the "Still open" part.
+- `chapters` on the chat (optional): the summaries that newer ones replaced, oldest first. Each is
+  `{"text", "from", "upto"}`: the messages from index `from` to before `upto`, the ones it was the first to
+  cover. Each chapter starts where the one before ended, and none goes past the summary's `upto`. When you write
+  a new summary, add the old one as a chapter from the last chapter's `upto` (or 0) to the old summary's `upto`.
+  A chapter without text, or whose `from` is not before its `upto`, is left out.
 - `notes` on a `keep_notes` tool message: the list `run_tool` returned. `plan` on a tool message: the model's
   plan at that step, a list of `{"step": "...", "status": "done" | "now" | "todo"}`.
 - `recalled: {"text", "count"}` on a user message: what `auto` found for it (see below).
@@ -148,7 +169,8 @@ the saved chat. Then call `auto(chat_id, text)`. If it found something, keep it 
 `recalled: {"text", "count"}`. Every later request sends the same text, so the engine keeps its place.
 
 **4. Build the request.** The text `auto` found goes before the user message. A trimmed result goes as its first
-300 characters and its `trim_note`. The summary, the model's notes and the step list go into the system prompt.
+300 characters and its `trim_note`. The summary, the model's notes, the step list and the chapter list go into
+the system prompt.
 
 ```python
 import chat_recall
@@ -160,7 +182,7 @@ def summary_note(text: str) -> str:
               "longer have it instead of guessing.")
 
 
-def request_messages(chat: dict, system_prompt: str) -> list[dict]:
+def request_messages(chat: dict, system_prompt: str, chat_id: str = "") -> list[dict]:
     """The messages for Ollama's /api/chat, made from a saved chat."""
     summary = chat.get("summary") or {}
     upto = summary.get("upto", 0) if summary.get("text") else 0
@@ -190,7 +212,8 @@ def request_messages(chat: dict, system_prompt: str) -> list[dict]:
         # the model's newest notes written before the summary's end; later ones it still reads in the chat
         notes = next((m["notes"] for m in reversed(earlier) if m["role"] == "tool"
                       and m.get("tool_name") == "keep_notes" and isinstance(m.get("notes"), list)), [])
-        prompt += summary_note(summary["text"]) + chat_recall.notes_note(notes) + chat_recall.step_list(earlier)
+        prompt += (summary_note(summary["text"]) + chat_recall.notes_note(notes) + chat_recall.step_list(earlier)
+                   + chat_recall.chapter_list(chat_id))
     return [{"role": "system", "content": prompt}] + out
 ```
 
@@ -229,7 +252,7 @@ def reply(store, chat_id, text, model, system_prompt, my_tools, run_my_tool) -> 
     if found["text"]:
         chat["messages"][-1]["recalled"] = {"text": found["text"], "count": found["count"]}
     for _ in range(20):                            # at most 20 rounds of tool steps
-        message = ollama_chat(model, request_messages(chat, system_prompt), my_tools + chat_recall.TOOLS)
+        message = ollama_chat(model, request_messages(chat, system_prompt, chat_id), my_tools + chat_recall.TOOLS)
         calls = [c["function"] for c in message.get("tool_calls") or []]
         chat["messages"].append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
         if not calls:
@@ -297,7 +320,8 @@ to 0.79 on short lines such as "yes". So:
 - Only words that the hidden part itself uses count as the question's words, and words that say nothing do not
   count.
 - A short reply ("Let me read the manifest first.") is not brought back, unless it names something
-  ("connected at 127.0.0.1:7555").
+  ("connected at 127.0.0.1:7555"). The user's own short message is, when it holds the question's rare words
+  ("Keep 14 days of backups, not 30." for "How many days of backups did I ask you to keep?").
 
 With these rules, 9 of the 11 questions the real chat can answer brought back the right passage, and none of the
 7 it cannot answer brought back anything. The two misses (a question in Arabic about an English chat, and a
@@ -326,6 +350,27 @@ After them chat-recall brought the answer by itself for 16 of 21, and the unrela
 nothing. Live, 16 questions each: Gemma 14, Qwen4 15, bonsai 15 (Gemma before chat-recall: 3). The misses were
 models that read a gone file again and asked the user; with `seen_before` those questions were 9 of 9 on all
 three models, each going from the note straight to recall.
+
+### 0.3.0: super long chats
+
+Version 0.3.0 carries Ollama Chat's spec 040 (its version 40; 0.2.0 is its version 39). Measured on 13 December
+2026 on the same PC:
+
+| Check | 0.2.0 | 0.3.0 |
+|---|---|---|
+| The test chat at the end of a long real chat (890 passages), facts found by `auto` alone, of 24 | 14 | 18 |
+| The test chat alone, of 24 | 18 | 19 |
+| Slowest question in the long chat | 0.7 s | 0.5 s |
+| A chat summarised three times, found by `auto` alone, of 6 | | 5 |
+| [Chat Memory Bench](https://github.com/topspeed242-del/chat-memory-bench) 1.0, facts found of 24 (chats of 48, 650 and 3,048 messages) | 18, 17, 18 | 19, 19, 19 |
+
+- Questions the chats cannot answer brought back no more than with 0.2.0.
+- Live, with Qwen4, Gemma and bonsai: the chat summarised three times 6 of 6 each, the 12 questions of the first
+  table 12 of 12 each, and the 16 of round 2 16 of 16 each, with nothing made up.
+- "continue" in a real long chat brought back 5 old messages and replies with 0.2.0. With 0.3.0 it brings only
+  what the summary's open items need.
+- The passages' keys changed, so a chat indexed by 0.2.0 gets its numbers again, in the background; meanwhile the
+  rare words decide. The long chat took 153 s for 890 passages.
 
 ## Requirements
 
