@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chat-recall"
+version = "0.1.0"
+description = "A memory behind the model's memory for long chats: recall what a local model no longer sees."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["ollama", "llm", "chat", "memory", "recall", "embeddings", "bge-m3"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+"Ollama Chat" = "https://github.com/topspeed242-del/ollama-chat"
+
+[tool.setuptools]
+packages = ["chat_recall"]

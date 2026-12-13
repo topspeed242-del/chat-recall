@@ -1,0 +1,11 @@
+# Python and test leftovers
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.venv/
+
+# The memory's files (numbers worked out from chats), when the examples run here
+/data/
+/memory/
