@@ -101,6 +101,27 @@ class LoopTests(Base):
         self.assertIn("recalled", saved[-4])
         self.assertTrue(saved[-2]["label"].startswith("Recalled “port”"))
 
+    def test_a_step_that_finds_nothing_says_where_the_chat_has_it(self):
+        self.save()
+        code = readme_code()
+        asked = []
+
+        def ollama_chat(model, messages, tools):
+            asked.append(messages)
+            if len(asked) == 1:
+                return {"role": "assistant", "content": "",
+                        "tool_calls": [{"function": {"name": "read_file", "arguments": {"path": "C:/app/server.ini"}}}]}
+            return {"role": "assistant", "content": "Port 8443."}
+
+        code["ollama_chat"] = ollama_chat
+        gone = {"content": "That file was not found. Use find_files to get its exact name.", "label": "Not found"}
+        with mock.patch.object(cm, "start_index"):
+            code["reply"](STORE, self.id, "which port does the server use?", "m", SYSTEM, [], lambda call: dict(gone))
+        result = asked[1][-1]
+        self.assertEqual(result["role"], "tool")
+        self.assertTrue(result["content"].startswith("That file was not found."))
+        self.assertIn("recall(step=1) gives it back", result["content"])
+
 
 if __name__ == "__main__":
     unittest.main()

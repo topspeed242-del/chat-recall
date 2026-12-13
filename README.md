@@ -50,6 +50,11 @@ So the app does the remembering, and the tool is only one part of it.
    - `keep_notes(notes)`: the model's own short notes. At most 10 notes, 300 characters each, 1,500 in all. The
      model sends the whole list each time. Once the step that wrote them is in the summarised part, the app puts
      them into the model's instructions (`notes_note`).
+7. **A step that finds nothing says where the chat has it.** A model that no longer sees a file it read earlier
+   often reads it again. When the file has gone, models gave up and asked the user, though the memory held it.
+   `seen_before(chat_id, args)` returns a line to add to such a step's result: "this chat looked at it before, in
+   step 1 (Read server.ini) ... recall(step=1) gives it back". It looks at the step's `path`, `folder`, `files`,
+   `file` or `name`, and names only steps the model no longer sees. Otherwise it returns "".
 
 ## The chat format
 
@@ -195,11 +200,18 @@ the result's `label` on the step's message, and for `keep_notes` its `notes`.
 
 ```python
 import json
+import re
 import urllib.request
 
 import chat_recall
 
 OLLAMA = "http://127.0.0.1:11434"
+
+
+def found_nothing(result: dict) -> bool:
+    """Your own tools' words for "nothing there". These are Ollama Chat's."""
+    return bool(re.search(r"^(?:That file was not found|No file name contains|No line contains)|\b0 items\s+\(empty\)",
+                          result.get("content") or ""))
 
 
 def ollama_chat(model: str, messages: list, tools: list) -> dict:
@@ -224,6 +236,8 @@ def reply(store, chat_id, text, model, system_prompt, my_tools, run_my_tool) -> 
             break
         for call in calls:
             result = chat_recall.run_tool(call["name"], call.get("arguments") or {}, chat_id) or run_my_tool(call)
+            if found_nothing(result):              # your own test: not found, no match, empty folder
+                result["content"] += chat_recall.seen_before(chat_id, call.get("arguments"))
             done = {"role": "tool", "tool_name": call["name"], "content": result["content"], "label": result["label"]}
             if "notes" in result:
                 done["notes"] = result["notes"]    # the model's notes from this step on
@@ -288,6 +302,30 @@ to 0.79 on short lines such as "yes". So:
 With these rules, 9 of the 11 questions the real chat can answer brought back the right passage, and none of the
 7 it cannot answer brought back anything. The two misses (a question in Arabic about an English chat, and a
 vague question about a library) are left to the step list and the recall tool.
+
+### Round 2: harder questions
+
+Sixteen more questions on the same test chat, asked the way people ask: other words than the chat's ("Is
+encryption switched on?" for `tls = on`), Arabic about English facts, a typo, a vague one ("What was that problem
+in the log again?"), one that needs two places, a single name ("How big is archive13?"), one word ("port?"),
+"ok, what's next?", and two that only look like the chat ("What port does SSH use by default?", "Who wrote the
+novel Dune?"). By itself chat-recall brought the answer for 11 of 21 questions (round 1's included). Questions in
+Arabic about English facts scored 0.45 to 0.54 by meaning, unrelated questions on the same subject up to 0.555,
+so the bar for them was not lowered. Three changes:
+
+- **A name of the question is enough.** A word of letters and digits ("archive13") or a number of four digits or
+  more ("8443"), held by at most 3 passages (`NAME_PASSAGES`), makes a passage that holds it fit. A year is no
+  name.
+- **A reply that fits brings the results it speaks of.** "The log shows one backup error during the night" fitted
+  the vague question; the log's passage with the error line did not. A message or reply that fits now brings the
+  best two passages (`FOLLOW_PASSAGES`) of the steps right around it: the results just before it and the steps it
+  asked for. Not for "continue", and not its whole turn (one real turn had 98 steps).
+- **A step that finds nothing says where the chat has it** (`seen_before`, above).
+
+After them chat-recall brought the answer by itself for 16 of 21, and the unrelated questions still brought
+nothing. Live, 16 questions each: Gemma 14, Qwen4 15, bonsai 15 (Gemma before chat-recall: 3). The misses were
+models that read a gone file again and asked the user; with `seen_before` those questions were 9 of 9 on all
+three models, each going from the note straight to recall.
 
 ## Requirements
 
